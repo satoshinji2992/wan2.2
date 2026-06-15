@@ -1,5 +1,163 @@
 # Wan2.2
 
+## 快速启动：旅行 LoRA 微调版 API
+
+ `api_server.py` 会使用 **DiffSynth `WanVideoPipeline`**，启动后会加载：
+
+- 基座模型：`Wan-AI/Wan2.2-TI2V-5B`
+- 微调 LoRA：`satoshinji/wan22-ti2v-5b-travel-lora`
+- 默认分辨率：`832*480`
+- 默认帧数：`49`
+- 默认采样步数：`30`
+- 默认 LoRA 强度：`0.8`
+
+> 微调代码、数据清单、微调记录、部署报告在 `finetune/travel_lora/`。
+
+### 1. 克隆项目
+
+```bash
+git clone https://github.com/satoshinji2992/wan2.2.git
+cd wan2.2
+```
+
+### 2. 准备 Python 环境
+
+建议使用 Python 3.10。下面以 conda 为例：
+
+```bash
+conda create -n wan python=3.10 -y
+conda activate wan
+```
+
+安装基础推理和 API 依赖：
+
+```bash
+pip install -r requirements.txt
+pip install -r requirements_api.txt
+pip install "huggingface_hub[cli]"
+```
+
+如果 `pip install diffsynth` 在你的环境里不可用，改用源码安装：
+
+```bash
+cd /root/code
+git clone https://github.com/modelscope/DiffSynth-Studio.git
+cd DiffSynth-Studio
+pip install -e .
+cd /root/code/wan2.2
+```
+
+### 3. 下载 Wan2.2 TI2V 5B 基座模型
+
+```bash
+huggingface-cli download Wan-AI/Wan2.2-TI2V-5B \
+  --local-dir ./Wan2.2-TI2V-5B
+```
+
+如果你使用 ModelScope：
+
+```bash
+pip install modelscope
+modelscope download Wan-AI/Wan2.2-TI2V-5B \
+  --local_dir ./Wan2.2-TI2V-5B
+```
+
+### 4. 下载旅行 LoRA 微调权重
+
+```bash
+mkdir -p finetune/travel_lora/weights
+
+huggingface-cli download satoshinji/wan22-ti2v-5b-travel-lora \
+  travel_lora_step380.safetensors \
+  --local-dir finetune/travel_lora/weights
+```
+
+下载后应存在：
+
+```text
+finetune/travel_lora/weights/travel_lora_step380.safetensors
+```
+
+### 5. 启动微调版 API 服务器
+
+```bash
+python api_server.py \
+  --host 0.0.0.0 \
+  --port 8000 \
+  --ckpt_dir ./Wan2.2-TI2V-5B \
+  --sample_steps 30 \
+  --frame_num 49 \
+  --lora_path ./finetune/travel_lora/weights/travel_lora_step380.safetensors \
+  --lora_alpha 0.8 \
+  --load_on_start
+```
+
+启动后浏览器打开：
+
+```text
+http://127.0.0.1:8000
+```
+
+局域网其他机器访问：
+
+```text
+http://你的服务器IP:8000
+```
+
+### 6. 检查当前加载状态
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+正常使用微调版时应看到类似字段：
+
+```json
+{
+  "framework": "DiffSynth",
+  "model_loaded": true,
+  "lora_loaded": true,
+  "lora_path": "finetune/travel_lora/weights/travel_lora_step380.safetensors",
+  "lora_alpha": 0.8
+}
+```
+
+### 7. 客户端请求示例
+
+```bash
+curl -X POST http://127.0.0.1:8000/generate \
+  -F "image=@palace_museum.png" \
+  -F "prompt=A cinematic travel documentary view of the Forbidden City, ancient red palace walls and golden roofs, calm daylight, smooth forward camera movement." \
+  -F "size=832*480" \
+  -F "sample_steps=30" \
+  -F "frame_num=49" \
+  -F "seed=1" \
+  --output output.mp4
+```
+
+### 8. 微调相关文件
+
+```text
+finetune/travel_lora/README.md
+finetune/travel_lora/LOCAL_USAGE.md
+finetune/travel_lora/dataset/metadata.csv
+finetune/travel_lora/docs/FINETUNE_RECORD.md
+finetune/travel_lora/docs/DEPLOYMENT_REPORT.md
+finetune/travel_lora/scripts/collect_archive_travel_videos.py
+finetune/travel_lora/scripts/train_wan22_ti2v_lora_local.sh
+finetune/travel_lora/scripts/infer_wan22_ti2v_lora.py
+```
+
+### 9. 常见问题
+
+- `lora_loaded=false`：检查 `--lora_path` 指向的文件是否存在。
+- 第一次启动很慢：`--load_on_start` 会在启动时加载基座模型和 LoRA，这是正常的。
+- 显存不足：先用 `832*480`、`frame_num=49`、`sample_steps=30`；不要一开始就用 720P 或 121 帧。
+- 多个请求同时进来：当前 API 使用单 GPU 队列锁，同一时间只跑一个生成任务，避免显存互相抢占。
+- 如果 DiffSynth 找不到模型：确认 `./Wan2.2-TI2V-5B` 下有 `diffusion_pytorch_model-00001-of-00003.safetensors`、`models_t5_umt5-xxl-enc-bf16.pth`、`Wan2.2_VAE.pth`。
+
+---
+
 <p align="center">
     <img src="assets/logo.png" width="400"/>
 <p>
@@ -105,13 +263,13 @@ pip install -r requirements_s2v.txt
 
 #### Model Download
 
-| Models              | Download Links                                                                                                                              | Description |
-|--------------------|---------------------------------------------------------------------------------------------------------------------------------------------|-------------|
-| T2V-A14B    | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B)    🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-T2V-A14B)    | Text-to-Video MoE model, supports 480P & 720P |
-| I2V-A14B    | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B)    🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-I2V-A14B)    | Image-to-Video MoE model, supports 480P & 720P |
-| TI2V-5B     | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B)     🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-TI2V-5B)     | High-compression VAE, T2V+I2V, supports 720P |
-| S2V-14B     | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-S2V-14B)     🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-S2V-14B)     | Speech-to-Video model, supports 480P & 720P |
-| Animate-14B | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-Animate-14B) 🤖 [ModelScope](https://www.modelscope.cn/models/Wan-AI/Wan2.2-Animate-14B)  | Character animation and replacement | |
+| Models      | Download Links                                                                                                                               | Description                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| T2V-A14B    | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B)    🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-T2V-A14B)        | Text-to-Video MoE model, supports 480P & 720P  |
+| I2V-A14B    | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B)    🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-I2V-A14B)        | Image-to-Video MoE model, supports 480P & 720P |
+| TI2V-5B     | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B)     🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-TI2V-5B)         | High-compression VAE, T2V+I2V, supports 720P   |
+| S2V-14B     | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-S2V-14B)     🤖 [ModelScope](https://modelscope.cn/models/Wan-AI/Wan2.2-S2V-14B)         | Speech-to-Video model, supports 480P & 720P    |
+| Animate-14B | 🤗 [Huggingface](https://huggingface.co/Wan-AI/Wan2.2-Animate-14B) 🤖 [ModelScope](https://www.modelscope.cn/models/Wan-AI/Wan2.2-Animate-14B) | Character animation and replacement            |  |
 
 
 
@@ -504,4 +662,3 @@ We would like to thank the contributors to the [SD3](https://huggingface.co/stab
 
 ## Contact Us
 If you would like to leave a message to our research or product teams, feel free to join our [Discord](https://discord.gg/AKNgpMK4Yj) or [WeChat groups](https://gw.alicdn.com/imgextra/i2/O1CN01tqjWFi1ByuyehkTSB_!!6000000000015-0-tps-611-1279.jpg)!
-
